@@ -1,0 +1,10 @@
+# Big files: re-download with prefetch_models.py / download_wheels.sh
+models/
+jetson_wheels/
+# Test output
+frames/
+results/
+labels.json
+*.csv
+__pycache__/
+*.pyc
