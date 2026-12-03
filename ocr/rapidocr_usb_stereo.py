@@ -39,8 +39,11 @@ def open_camera(src, width, height, fps):
     """src: camera index ("0"), a device path ("/dev/video0") or a video file."""
     if src.isdigit() or src.startswith("/dev/"):
         dev = int(src) if src.isdigit() else src
-        backend = cv2.CAP_V4L2 if platform.system() == "Linux" else cv2.CAP_ANY
+        # Windows: DirectShow honors MJPG + custom sizes; the default (MSMF) often doesn't
+        backend = {"Linux": cv2.CAP_V4L2, "Windows": cv2.CAP_DSHOW}.get(platform.system(), cv2.CAP_ANY)
         cap = cv2.VideoCapture(dev, backend)
+        if not cap.isOpened() and backend != cv2.CAP_ANY:
+            cap = cv2.VideoCapture(dev)
         if cap.isOpened():
             # Ask for MJPG first: raw YUYV at stereo sizes is limited to a few FPS over USB 2.
             cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
