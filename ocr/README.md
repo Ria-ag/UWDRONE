@@ -8,6 +8,9 @@ Compares OCR engines on the Jetson's GPU, using your own sign footage.
 | `label.py` | You type the correct text for each saved frame; it writes `labels.json`. |
 | `bench.py` | Runs every engine on the same labeled frames and prints a comparison table. |
 | `engines.py` | The engines. Add new ones here. |
+| `rapidocr_jetson_csi.py` | Live RapidOCR on a CSI ribbon-cable camera (IMX219) through GStreamer. |
+| `rapidocr_usb_stereo.py` | Live RapidOCR on the USB stereo camera (DC5V). Splits the side-by-side frame into left and right eyes. |
+| `clothing_color_usb_stereo.py` | Finds people on the USB stereo camera and names their shirt and pants colors. See section 5. |
 
 ## Engines included
 
@@ -274,3 +277,83 @@ Use `--headless` when connected over SSH without a display.
 - **Tuning the winner:** lower the detection input size (`Det.limit_side_len`
   in engines.py) for speed, turn on `use_cls` if signs can be upside down, and
   only run recognition on regions that changed since the last frame.
+
+---
+
+## 5. Clothing color (USB stereo camera)
+
+`clothing_color_usb_stereo.py` is for SUAS Task 4, which asks for the shirt and
+pants colors of the person we find. It imports the camera helpers from
+`rapidocr_usb_stereo.py`, so run it from this folder.
+
+### Setup
+
+```bash
+pip install ultralytics   # YOLO models download on first run, about 7 MB each
+```
+
+### Run
+
+```bash
+python3 clothing_color_usb_stereo.py --cam 0                 # camera at people's height
+python3 clothing_color_usb_stereo.py --cam 0 --view down     # camera looking straight down
+python3 clothing_color_usb_stereo.py --headless              # over SSH, no display
+```
+
+`--cam` also takes `/dev/videoN` or an image or video file, so you can rerun it
+on saved footage.
+
+Keys: `s` save frame, `e` switch eye (left/right), `d` show clothing masks, `q` quit.
+
+On the Jetson, export the YOLO model to TensorRT first for speed:
+
+```bash
+yolo export model=yolov8n-pose.pt format=engine half=True
+python3 clothing_color_usb_stereo.py --model yolov8n-pose.engine
+```
+
+### How it works
+
+1. Brightens dim frames and applies gray-world white balance (measured on gray
+   things like walls and pavement).
+2. Finds people with YOLOv8n. Side view uses the pose model (shoulders, hips,
+   knees). Top-down uses the segmentation model (exact person pixels).
+3. Picks the clothing pixels. Shirt is shoulders to hips. Pants are a strip
+   down each leg, mid-thigh to mid-shin. From above, only the shirt is
+   reported, since pants can't be separated from the shirt.
+4. Each pixel votes for a color name using HSV rules. The winning share is the
+   confidence. Below `--min-share` (default 0.35), or if the person is cut off
+   at the frame edge, it reports "unsure".
+5. Votes over each person's last `--history` frames (default 10) so one bad
+   frame doesn't flip the answer.
+
+### Useful options
+
+| Option | Default | What it does |
+|---|---|---|
+| `--view side\|down` | `side` | Camera at people's height, or looking straight down |
+| `--conf` | 0.4 | Minimum person-detection confidence |
+| `--min-share` | 0.35 | Below this share of pixels, answer "unsure" |
+| `--history` | 10 | Frames each person's answer is voted over |
+| `--max-gain` | 3.0 | Most a frame can be brightened |
+| `--no-exposure` | off | Turn off automatic brightening |
+| `--no-wb` | off | Turn off gray-world white balance |
+| `--width` / `--height` / `--fps` | 2560 / 720 / 30 | Full stereo frame size (both eyes) |
+
+### Known issue: dark colors read as black
+
+In indoor testing, brown and dark green hoodies were often labeled black. The
+camera seems to underexpose, and the indoor lighting may also be part of it.
+Chroma-based black detection, automatic brightening and gray-world white
+balance are all in the script, but they didn't noticeably fix it. Brightening
+in software can't bring back color the sensor never captured.
+
+Next things to try:
+
+- Set exposure, gain and saturation on the camera itself (for example
+  `v4l2-ctl -d /dev/video0 --list-ctrls` on the Jetson to see what it exposes),
+  then compare with `--no-exposure` on.
+- Test outdoors in daylight before changing the color rules, since that's
+  closer to competition conditions.
+- Test from flight altitude and on mannequins lying down, since the person
+  will be small in the frame and may not be standing.
